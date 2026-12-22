@@ -104,6 +104,7 @@ Count the open and completed tasks of each project.
 
 ```sql+postgres
 select
+  p.id,
   p.name as project,
   count(*) filter (where not t.completed) as open_tasks,
   count(*) filter (where t.completed) as completed_tasks
@@ -114,6 +115,7 @@ where
   p.folder_id = '8kq2vbn5xj3mlp7w'
   and t.parent_id is not null
 group by
+  p.id,
   p.name
 order by
   open_tasks desc;
@@ -121,6 +123,7 @@ order by
 
 ```sql+sqlite
 select
+  p.id,
   p.name as project,
   sum(case when t.completed = 0 then 1 else 0 end) as open_tasks,
   sum(case when t.completed = 1 then 1 else 0 end) as completed_tasks
@@ -131,6 +134,7 @@ where
   p.folder_id = '8kq2vbn5xj3mlp7w'
   and t.parent_id is not null
 group by
+  p.id,
   p.name
 order by
   open_tasks desc;

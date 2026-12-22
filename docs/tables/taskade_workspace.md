@@ -60,12 +60,14 @@ See how each workspace is organized.
 
 ```sql+postgres
 select
+  w.id,
   w.name as workspace,
   count(f.id) as folders
 from
   taskade_workspace as w
   left join taskade_folder as f on f.workspace_id = w.id
 group by
+  w.id,
   w.name
 order by
   folders desc;
@@ -73,12 +75,14 @@ order by
 
 ```sql+sqlite
 select
+  w.id,
   w.name as workspace,
   count(f.id) as folders
 from
   taskade_workspace as w
   left join taskade_folder as f on f.workspace_id = w.id
 group by
+  w.id,
   w.name
 order by
   folders desc;
@@ -89,12 +93,14 @@ Find the workspaces with the most projects.
 
 ```sql+postgres
 select
+  w.id,
   w.name as workspace,
   count(p.id) as projects
 from
   taskade_workspace as w
   left join taskade_project as p on p.workspace_id = w.id
 group by
+  w.id,
   w.name
 order by
   projects desc;
@@ -102,12 +108,14 @@ order by
 
 ```sql+sqlite
 select
+  w.id,
   w.name as workspace,
   count(p.id) as projects
 from
   taskade_workspace as w
   left join taskade_project as p on p.workspace_id = w.id
 group by
+  w.id,
   w.name
 order by
   projects desc;

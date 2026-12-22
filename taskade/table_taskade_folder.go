@@ -20,9 +20,10 @@ func tableTaskadeFolder(_ context.Context) *plugin.Table {
 			IgnoreConfig: &plugin.IgnoreConfig{ShouldIgnoreErrorFunc: isNotFoundError},
 		},
 		Columns: []*plugin.Column{
-			{Name: "id", Type: proto.ColumnType_STRING, Description: "The unique identifier of the folder. The Home folder has the ID of its workspace.", Transform: transform.FromField("ID")},
-			{Name: "name", Type: proto.ColumnType_STRING, Description: "The name of the folder.", Transform: transform.FromField("Name")},
-			{Name: "workspace_id", Type: proto.ColumnType_STRING, Description: "The ID of the workspace that contains the folder.", Transform: transform.FromField("WorkspaceID")},
+			{Name: "id", Type: proto.ColumnType_STRING, Description: "The unique identifier of the folder. The Home folder has the ID of its workspace."},
+			{Name: "name", Type: proto.ColumnType_STRING, Description: "The name of the folder."},
+			{Name: "workspace_id", Type: proto.ColumnType_STRING, Description: "The ID of the workspace that contains the folder."},
+			{Name: "title", Type: proto.ColumnType_STRING, Description: "The title of the folder, which is its name.", Transform: transform.FromField("Name").NullIfZero()},
 		},
 	}
 }
@@ -37,46 +38,53 @@ func listFolders(ctx context.Context, d *plugin.QueryData, _ *plugin.HydrateData
 		return nil, err
 	}
 
-	workspaceIDs, err := workspaceIDsForQuery(ctx, d, client)
+	err = walkFolders(ctx, client, d.EqualsQualString("workspace_id"), func(f *Folder) (bool, error) {
+		d.StreamListItem(ctx, f)
+		return d.RowsRemaining(ctx) != 0, nil
+	})
 	if err != nil {
 		logger.Error("taskade_folder.listFolders", "api_error", err)
 		return nil, err
 	}
-
-	for _, workspaceID := range workspaceIDs {
-		folders, err := call(ctx, d, func(ctx context.Context) ([]*Folder, error) {
-			return client.ListFolders(ctx, workspaceID)
-		})
-		if err != nil {
-			if isSkippableError(err) && d.EqualsQualString("workspace_id") == "" {
-				logger.Warn("taskade_folder.listFolders", "skip_workspace", err, "workspace_id", workspaceID)
-				continue
-			}
-			logger.Error("taskade_folder.listFolders", "api_error", err, "workspace_id", workspaceID)
-			return nil, err
-		}
-		for _, f := range folders {
-			d.StreamListItem(ctx, f)
-			if d.RowsRemaining(ctx) == 0 {
-				return nil, nil
-			}
-		}
-	}
 	return nil, nil
 }
 
-// workspaceIDsForQuery returns the workspace_id qual, or every workspace ID.
-func workspaceIDsForQuery(ctx context.Context, d *plugin.QueryData, client *Client) ([]string, error) {
-	if id := d.EqualsQualString("workspace_id"); id != "" {
-		return []string{id}, nil
+// folderSource holds the requests of walkFolders.
+type folderSource interface {
+	ListWorkspaces(ctx context.Context) ([]*Workspace, error)
+	ListFolders(ctx context.Context, workspaceID string) ([]*Folder, error)
+}
+
+// walkFolders visits the folders of one workspace, or of every workspace when
+// workspaceID is empty. It stops when visit returns false or an error. It
+// skips a workspace that the token owner cannot read.
+func walkFolders(ctx context.Context, src folderSource, workspaceID string, visit func(*Folder) (bool, error)) error {
+	workspaceIDs := []string{workspaceID}
+	if workspaceID == "" {
+		workspaces, err := src.ListWorkspaces(ctx)
+		if err != nil {
+			return err
+		}
+		workspaceIDs = workspaceIDs[:0]
+		for _, w := range workspaces {
+			workspaceIDs = append(workspaceIDs, w.ID)
+		}
 	}
-	workspaces, err := call(ctx, d, client.ListWorkspaces)
-	if err != nil {
-		return nil, err
+
+	for _, id := range workspaceIDs {
+		folders, err := src.ListFolders(ctx, id)
+		if isSkippableError(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, f := range folders {
+			more, err := visit(f)
+			if err != nil || !more {
+				return err
+			}
+		}
 	}
-	ids := make([]string, 0, len(workspaces))
-	for _, w := range workspaces {
-		ids = append(ids, w.ID)
-	}
-	return ids, nil
+	return nil
 }

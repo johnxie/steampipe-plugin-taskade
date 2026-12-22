@@ -26,14 +26,14 @@ connection "taskade" {
   plugin = "johnxie/taskade"
 
   # Your Taskade personal access token
-  token = "tskdp_your_token_here"
+  token = "tskdp_7Kq9mXv2RtYb4HnLcW8sZpGdFj3uEa6QxB"
 }
 ```
 
 Or through an environment variable:
 
 ```sh
-export TASKADE_API_KEY=tskdp_your_token_here
+export TASKADE_API_KEY=tskdp_7Kq9mXv2RtYb4HnLcW8sZpGdFj3uEa6QxB
 ```
 
 Run steampipe:

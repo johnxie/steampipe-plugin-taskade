@@ -59,7 +59,7 @@ steampipe plugin install johnxie/taskade
 | Credentials | Taskade requires a [personal access token](https://www.taskade.com/settings/api) for all requests. |
 | Permissions | A token has the same access as the user who creates it. The tables return only the workspaces, folders and projects that this user can open. |
 | Radius      | Each connection represents a single Taskade user. |
-| Resolution  | 1. `token` in the Steampipe config file (`~/.steampipe/config/taskade.spc`)<br />2. The `TASKADE_API_KEY` environment variable |
+| Resolution  | 1. `token` in the Steampipe config file (`~/.steampipe/config/taskade.spc`)<br />2. The `TASKADE_API_KEY` environment variable<br />3. The `TASKADE_TOKEN` environment variable |
 
 To create a token, open [Settings > API](https://www.taskade.com/settings/api) in Taskade and create a personal access token. The token starts with `tskdp_`. See the [Taskade API documentation](https://www.taskade.com/api/documentation/v1) for details.
 
@@ -73,24 +73,26 @@ connection "taskade" {
 
   # Your Taskade personal access token. Required.
   # Create one at https://www.taskade.com/settings/api
-  # This can also be set with the TASKADE_API_KEY environment variable.
-  # token = "tskdp_your_token_here"
+  # This can also be set with the TASKADE_API_KEY or TASKADE_TOKEN environment variable.
+  # token = "tskdp_7Kq9mXv2RtYb4HnLcW8sZpGdFj3uEa6QxB"
 }
 ```
 
-Alternatively, you can set the token with the `TASKADE_API_KEY` environment variable. The `token` argument in the config file wins over the environment variable.
+Alternatively, you can set the token with the `TASKADE_API_KEY` environment variable, or with `TASKADE_TOKEN`, which the [Taskade CLI](https://github.com/taskade/cli) uses. The `token` argument in the config file wins over both, and `TASKADE_API_KEY` wins over `TASKADE_TOKEN`.
 
 ```sh
-export TASKADE_API_KEY=tskdp_your_token_here
+export TASKADE_API_KEY=tskdp_7Kq9mXv2RtYb4HnLcW8sZpGdFj3uEa6QxB
 ```
 
 ### Rate limits
 
-The Taskade API allows 30 requests per minute for each user and 40 for each IP address. The plugin sends at most 24 requests per minute, through the rate limiter `taskade_api`. This leaves room for other apps that use the same Taskade account.
+The Taskade API allows 30 requests per minute for each user and 40 for each IP address. The rate limiter `taskade_api` lets the plugin send 5 requests at once and then 24 per minute, which is at most 29 in any minute. This leaves little room for other apps that use the same Taskade account. To leave more room, [override this limiter](https://steampipe.io/docs/guides/limiter#viewing-and-overriding-limiters) in your config file.
 
-If the API answers HTTP 429, the plugin waits for the time in the `Retry-After` header and tries again, up to 3 times. If the API answers with a 5xx error, the plugin tries again after 2, 4, 8, 16 and 30 seconds.
+If the API answers HTTP 429, the plugin waits for the time in the `Retry-After` header and tries again, up to 3 times. If the API answers with a 5xx error, the plugin tries that request again after 2, 4, 8, 16 and 30 seconds, then returns the error.
 
-A query on `taskade_project` with no `folder_id` makes one request for each workspace and for each folder. A query on `taskade_task` makes one request for each 1,000 tasks of each project. Use `where` clauses to keep the number of requests low.
+On a workspace of the Free plan, the API calls of a personal access token also count toward a [daily limit](https://www.taskade.com/docs/getting-started/rest-api-guide#daily-limit-on-the-free-plan) for each person. Read calls stop at 200 calls per day, and the calls to the Taskade MCP server are in the same count. The count starts again at midnight in the time zone of the person. The plugin does not wait for this limit: it returns the error at once, with the reset time.
+
+A query on `taskade_project` with no `folder_id` makes one request for each workspace and for each folder. A query on `taskade_task` makes one request for each 1,000 tasks of each project. A query with both `folder_id` and `workspace_id` makes one more request, to check that the folder is in the workspace. Use `where` clauses to keep the number of requests low.
 
 ## Multiple Connections
 

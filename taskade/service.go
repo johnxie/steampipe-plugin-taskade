@@ -11,25 +11,47 @@ import (
 	"github.com/turbot/steampipe-plugin-sdk/v6/plugin"
 )
 
-const tokenEnvVar = "TASKADE_API_KEY"
+// tokenEnvVars are read in this order. The Taskade MCP server uses
+// TASKADE_API_KEY. The Taskade CLI and GitHub Action use TASKADE_TOKEN.
+var tokenEnvVars = []string{"TASKADE_API_KEY", "TASKADE_TOKEN"}
 
-// connect returns a client for the connection. The token is checked once per
-// connection: the client is kept in the connection cache after the first call.
-func connect(ctx context.Context, d *plugin.QueryData) (*Client, error) {
+// connect returns a client for one hydrate call. Call it before you read the
+// quals: it returns an error for a qual that still holds a list.
+func connect(ctx context.Context, d *plugin.QueryData) (*queryClient, error) {
+	if err := checkListQuals(d.EqualsQuals); err != nil {
+		return nil, err
+	}
+	client, err := connectionClient(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	// The SDK waits for the rate limiter once before it calls a get function.
+	return &queryClient{client: client, d: d, paid: d.FetchType == "get"}, nil
+}
+
+// checkListQuals finds the queries that the SDK cannot split. For one IN list
+// it calls the hydrate function for each value. With an IN list on two key
+// columns it passes both lists on.
+func checkListQuals(quals plugin.KeyColumnEqualsQualMap) error {
+	for _, qual := range quals {
+		if qual.GetListValue() != nil {
+			return errors.New("an IN list works on one key column at a time: use = for the other key columns")
+		}
+	}
+	return nil
+}
+
+// connectionClient returns the client of the connection. The token is checked
+// once per connection: the client stays in the connection cache.
+func connectionClient(ctx context.Context, d *plugin.QueryData) (*Client, error) {
 	cacheKey := "taskade"
 	if cached, ok := d.ConnectionCache.Get(ctx, cacheKey); ok {
 		return cached.(*Client), nil
 	}
 
-	// The config file wins over the environment variable.
-	token := os.Getenv(tokenEnvVar)
-	config := GetConfig(d.Connection)
-	if config.Token != nil {
-		token = *config.Token
-	}
-	token = strings.TrimSpace(token)
+	token := resolveToken(GetConfig(d.Connection))
 	if token == "" {
-		return nil, errors.New("token must be set in the connection config or in the " + tokenEnvVar + " environment variable")
+		return nil, errors.New("token must be set in the connection config or in the " + strings.Join(tokenEnvVars, " or ") + " environment variable")
 	}
 
 	client := NewClient(token, "")
@@ -40,6 +62,20 @@ func connect(ctx context.Context, d *plugin.QueryData) (*Client, error) {
 		plugin.Logger(ctx).Warn("taskade.connect", "cache_set_error", err)
 	}
 	return client, nil
+}
+
+// resolveToken returns the token of the config file, or the first environment
+// variable that is set.
+func resolveToken(config taskadeConfig) string {
+	if config.Token != nil {
+		return strings.TrimSpace(*config.Token)
+	}
+	for _, name := range tokenEnvVars {
+		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
+			return token
+		}
+	}
+	return ""
 }
 
 func retryConfig() *plugin.RetryConfig {
@@ -81,22 +117,70 @@ func isNotFoundError(ctx context.Context, d *plugin.QueryData, h *plugin.Hydrate
 	return apiStatus(err) == http.StatusNotFound
 }
 
-// isSkippableError is true for a folder or project that the token cannot read
-// (403) or that is gone (404). A list over many parents skips such a parent.
+// isSkippableError is true for a workspace or folder that the token cannot read
+// (403) or that is gone (404). It has no rows.
 func isSkippableError(err error) bool {
 	status := apiStatus(err)
 	return status == http.StatusForbidden || status == http.StatusNotFound
 }
 
-// call runs one API request with the list rate limiter and the retry config.
-// List functions call it for each request, so each page is counted and retried
-// on its own.
-func call[T any](ctx context.Context, d *plugin.QueryData, fn func(context.Context) (T, error)) (T, error) {
-	d.WaitForListRateLimit(ctx)
-	res, err := plugin.RetryHydrate(ctx, d, nil, func(ctx context.Context, _ *plugin.QueryData, _ *plugin.HydrateData) (interface{}, error) {
+// queryClient sends the requests of one hydrate call. Each request takes one
+// token of the rate limiter and has its own retries, so no list or get config
+// of this plugin sets a RetryConfig: a second retry around the first one
+// multiplies the requests.
+type queryClient struct {
+	client *Client
+	d      *plugin.QueryData
+	// paid is true while the wait of the SDK still covers the next request.
+	paid bool
+}
+
+func (q *queryClient) ListWorkspaces(ctx context.Context) ([]*Workspace, error) {
+	return call(ctx, q, q.client.ListWorkspaces)
+}
+
+func (q *queryClient) ListFolders(ctx context.Context, workspaceID string) ([]*Folder, error) {
+	return call(ctx, q, func(ctx context.Context) ([]*Folder, error) {
+		return q.client.ListFolders(ctx, workspaceID)
+	})
+}
+
+func (q *queryClient) ListProjects(ctx context.Context, folderID string) ([]*Project, error) {
+	return call(ctx, q, func(ctx context.Context) ([]*Project, error) {
+		return q.client.ListProjects(ctx, folderID)
+	})
+}
+
+func (q *queryClient) GetProject(ctx context.Context, projectID string) (*Project, error) {
+	return call(ctx, q, func(ctx context.Context) (*Project, error) {
+		return q.client.GetProject(ctx, projectID)
+	})
+}
+
+func (q *queryClient) ListTasks(ctx context.Context, projectID string, limit int64, after string) (*TaskPage, error) {
+	return call(ctx, q, func(ctx context.Context) (*TaskPage, error) {
+		return q.client.ListTasks(ctx, projectID, limit, after)
+	})
+}
+
+func (q *queryClient) GetTask(ctx context.Context, projectID string, taskID string) (*Task, error) {
+	return call(ctx, q, func(ctx context.Context) (*Task, error) {
+		return q.client.GetTask(ctx, projectID, taskID)
+	})
+}
+
+// call runs one API request with the rate limiter and the retry config.
+func call[T any](ctx context.Context, q *queryClient, fn func(context.Context) (T, error)) (T, error) {
+	if q.paid {
+		q.paid = false
+	} else {
+		q.d.WaitForListRateLimit(ctx)
+	}
+	res, err := plugin.RetryHydrate(ctx, q.d, nil, func(ctx context.Context, _ *plugin.QueryData, _ *plugin.HydrateData) (interface{}, error) {
 		return fn(ctx)
 	}, retryConfig())
 	if err != nil {
+		plugin.Logger(ctx).Warn("taskade.call", "api_error", err)
 		var zero T
 		return zero, err
 	}

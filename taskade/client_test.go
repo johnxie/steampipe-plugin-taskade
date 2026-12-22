@@ -334,6 +334,24 @@ func TestRateLimitGivesUpAfterThreeRetries(t *testing.T) {
 	}
 }
 
+func TestDailyLimitReturnsAtOnce(t *testing.T) {
+	client, requests := newTestServer(t, map[string]route{
+		"/workspaces/w1/folders": {status: 429, body: `{"ok":false,"code":"TOO_MANY_REQUESTS","statusMessage":"Too Many Requests","featureId":"mcp.call.limit.daily","message":"You reached the daily limit"}`},
+	})
+	client.sleep = func(context.Context, time.Duration) error {
+		t.Error("the client must not wait for the daily limit")
+		return nil
+	}
+
+	_, err := client.ListFolders(context.Background(), "w1")
+	if apiStatus(err) != http.StatusTooManyRequests || !strings.Contains(err.Error(), "You reached the daily limit") {
+		t.Fatalf("err=%v", err)
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("got %d requests", len(*requests))
+	}
+}
+
 func TestRateLimitStopsWhenTheQueryIsCancelled(t *testing.T) {
 	client, count, _ := rateLimitedServer(t, 10, nil)
 	ctx, cancel := context.WithCancel(context.Background())
