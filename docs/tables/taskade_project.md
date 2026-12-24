@@ -13,7 +13,9 @@ The `taskade_project` table lists the projects in each folder that the token own
 
 **Important Notes**
 - Add `where folder_id = '...'` to read one folder with one request. Add `where workspace_id = '...'` to read the folders of one workspace. Without these, the table makes one request for each workspace and one request for each folder.
-- Add `where id = '...'` to get one project. A row from a lookup by `id` has no `folder_id` or `workspace_id`.
+- Add `where id = '...'` to get one project with one request. The API returns no folder there, so `folder_id` and `workspace_id` are null. Add `folder_id` or `workspace_id` to the `where` or join clause, and the table finds the project in the project lists of that folder or workspace.
+- `workspace_id` is null when the query filters on `folder_id` and not on `workspace_id`.
+- The table skips a folder where the token owner cannot list projects. A query for that `folder_id` returns no rows.
 - The Taskade API also returns archived projects in this list and has no archived flag.
 - `completed` is true when the project itself is marked complete. It does not track task progress.
 
@@ -94,6 +96,35 @@ from
   taskade_project
 where
   id = 'Xa9kLm2Pq7RtVb4N';
+```
+
+### Get a project with its folder and workspace
+Add the workspace ID to find the folder that holds the project.
+
+```sql+postgres
+select
+  id,
+  name,
+  folder_id,
+  workspace_id
+from
+  taskade_project
+where
+  id = 'Xa9kLm2Pq7RtVb4N'
+  and workspace_id = '8kq2vbn5xj3mlp7w';
+```
+
+```sql+sqlite
+select
+  id,
+  name,
+  folder_id,
+  workspace_id
+from
+  taskade_project
+where
+  id = 'Xa9kLm2Pq7RtVb4N'
+  and workspace_id = '8kq2vbn5xj3mlp7w';
 ```
 
 ### List the projects that are marked complete

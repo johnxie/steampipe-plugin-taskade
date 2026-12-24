@@ -18,19 +18,18 @@ func Plugin(ctx context.Context) *plugin.Plugin {
 		DefaultGetConfig: &plugin.GetConfig{
 			IgnoreConfig: &plugin.IgnoreConfig{ShouldIgnoreErrorFunc: isNotFoundError},
 		},
-		DefaultRetryConfig: retryConfig(),
 		ConnectionConfigSchema: &plugin.ConnectionConfigSchema{
 			NewInstance: ConfigInstance,
 		},
 		// The Taskade API allows 30 requests per minute for each user and 40
-		// for each IP address. This limiter sends 24 per minute, which leaves
-		// room for other clients of the same user. Users can override it by
-		// name in a .spc file.
+		// for each IP address. This limiter allows a burst of 5 and then 24 per
+		// minute, so at most 29 in any minute. Users can override it by name
+		// in a .spc file.
 		RateLimiters: []*rate_limiter.Definition{
 			{
 				Name:       "taskade_api",
 				FillRate:   0.4,
-				BucketSize: 1,
+				BucketSize: 5,
 			},
 		},
 		TableMap: map[string]*plugin.Table{

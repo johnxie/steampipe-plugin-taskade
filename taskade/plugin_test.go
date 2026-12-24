@@ -26,6 +26,9 @@ func TestPluginTables(t *testing.T) {
 			}
 			columns[c.Name] = true
 		}
+		if !columns["title"] {
+			t.Errorf("%s has no title column", name)
+		}
 		if table.List == nil || table.List.Hydrate == nil {
 			t.Errorf("%s has no list function", name)
 			continue
@@ -60,5 +63,26 @@ func TestRateLimiterIsValid(t *testing.T) {
 	}
 	if errs := p.RateLimiters[0].Validate(); len(errs) > 0 {
 		t.Fatalf("rate limiter is not valid: %v", errs)
+	}
+}
+
+func TestResolveToken(t *testing.T) {
+	inConfig := "config"
+	cases := []struct {
+		config        *string
+		apiKey, token string
+		want          string
+	}{
+		{&inConfig, "key", "token", "config"},
+		{nil, "key", "token", "key"},
+		{nil, "", " token ", "token"},
+		{nil, "", "", ""},
+	}
+	for _, c := range cases {
+		t.Setenv("TASKADE_API_KEY", c.apiKey)
+		t.Setenv("TASKADE_TOKEN", c.token)
+		if got := resolveToken(taskadeConfig{Token: c.config}); got != c.want {
+			t.Errorf("%+v: got %q", c, got)
+		}
 	}
 }

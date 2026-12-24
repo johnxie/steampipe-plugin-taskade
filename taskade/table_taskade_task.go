@@ -24,11 +24,12 @@ func tableTaskadeTask(_ context.Context) *plugin.Table {
 			Hydrate:    getTask,
 		},
 		Columns: []*plugin.Column{
-			{Name: "id", Type: proto.ColumnType_STRING, Description: "The unique identifier of the task.", Transform: transform.FromField("ID")},
-			{Name: "project_id", Type: proto.ColumnType_STRING, Description: "The ID of the project that contains the task.", Transform: transform.FromField("ProjectID")},
-			{Name: "text", Type: proto.ColumnType_STRING, Description: "The text of the task.", Transform: transform.FromField("Text")},
-			{Name: "parent_id", Type: proto.ColumnType_STRING, Description: "The ID of the parent task. Null for the root task, which holds the project title.", Transform: transform.FromField("ParentID").NullIfZero()},
+			{Name: "id", Type: proto.ColumnType_STRING, Description: "The unique identifier of the task."},
+			{Name: "project_id", Type: proto.ColumnType_STRING, Description: "The ID of the project that contains the task."},
+			{Name: "text", Type: proto.ColumnType_STRING, Description: "The text of the task."},
+			{Name: "parent_id", Type: proto.ColumnType_STRING, Description: "The ID of the parent task. Null for the root task, which holds the project title."},
 			{Name: "completed", Type: proto.ColumnType_BOOL, Description: "True if the task is complete.", Transform: transform.FromField("Completed")},
+			{Name: "title", Type: proto.ColumnType_STRING, Description: "The title of the task, which is its text.", Transform: transform.FromField("Text").NullIfZero()},
 		},
 	}
 }
@@ -37,14 +38,14 @@ func tableTaskadeTask(_ context.Context) *plugin.Table {
 
 func listTasks(ctx context.Context, d *plugin.QueryData, _ *plugin.HydrateData) (interface{}, error) {
 	logger := plugin.Logger(ctx)
-	projectID := d.EqualsQualString("project_id")
-	if projectID == "" {
-		return nil, nil
-	}
 	client, err := connect(ctx, d)
 	if err != nil {
 		logger.Error("taskade_task.listTasks", "connection_error", err)
 		return nil, err
+	}
+	projectID := d.EqualsQualString("project_id")
+	if projectID == "" {
+		return nil, nil
 	}
 
 	pageSize := int64(maxTaskPageSize)
@@ -54,9 +55,7 @@ func listTasks(ctx context.Context, d *plugin.QueryData, _ *plugin.HydrateData) 
 
 	err = pageTasks(
 		func(after string) (*TaskPage, error) {
-			return call(ctx, d, func(ctx context.Context) (*TaskPage, error) {
-				return client.ListTasks(ctx, projectID, pageSize, after)
-			})
+			return client.ListTasks(ctx, projectID, pageSize, after)
 		},
 		func(t *Task) bool {
 			d.StreamListItem(ctx, t)
@@ -94,15 +93,15 @@ func pageTasks(fetch func(after string) (*TaskPage, error), emit func(*Task) boo
 //// HYDRATE FUNCTIONS
 
 func getTask(ctx context.Context, d *plugin.QueryData, _ *plugin.HydrateData) (interface{}, error) {
-	projectID := d.EqualsQualString("project_id")
-	id := d.EqualsQualString("id")
-	if projectID == "" || id == "" {
-		return nil, nil
-	}
 	client, err := connect(ctx, d)
 	if err != nil {
 		plugin.Logger(ctx).Error("taskade_task.getTask", "connection_error", err)
 		return nil, err
+	}
+	projectID := d.EqualsQualString("project_id")
+	id := d.EqualsQualString("id")
+	if projectID == "" || id == "" {
+		return nil, nil
 	}
 	task, err := client.GetTask(ctx, projectID, id)
 	if err != nil {

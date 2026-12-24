@@ -25,6 +25,10 @@ const (
 	maxRateLimitRetries = 3
 	defaultRetryAfter   = 60 * time.Second
 	maxRetryAfter       = 120 * time.Second
+
+	// dailyLimitFeatureID marks a 429 for the daily limit of the Free plan. It
+	// lasts until midnight in the time zone of the user, so a retry cannot help.
+	dailyLimitFeatureID = "mcp.call.limit.daily"
 )
 
 // Client calls the Taskade REST API v1.
@@ -134,6 +138,7 @@ type errorBody struct {
 	Message       string `json:"message"`
 	Code          string `json:"code"`
 	StatusMessage string `json:"statusMessage"`
+	FeatureID     string `json:"featureId"`
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values, out interface{}) error {
@@ -147,7 +152,9 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out int
 		if err != nil {
 			return err
 		}
-		if status == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
+		var envelope errorBody
+		_ = json.Unmarshal(body, &envelope)
+		if status == http.StatusTooManyRequests && envelope.FeatureID != dailyLimitFeatureID && attempt < maxRateLimitRetries {
 			wait := retryAfter(header)
 			if c.onRateLimit != nil {
 				c.onRateLimit(ctx, path, wait)
@@ -158,8 +165,6 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out int
 			continue
 		}
 
-		var envelope errorBody
-		_ = json.Unmarshal(body, &envelope)
 		if status < 200 || status > 299 || (envelope.OK != nil && !*envelope.OK) {
 			apiErr := &APIError{
 				Method:     http.MethodGet,

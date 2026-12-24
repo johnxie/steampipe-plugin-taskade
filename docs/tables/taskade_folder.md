@@ -13,6 +13,7 @@ The `taskade_folder` table lists the folders of each workspace that the token ow
 
 **Important Notes**
 - Add `where workspace_id = '...'` to read one workspace. Without it, the table makes one request for the workspace list and one request for each workspace.
+- The table skips a workspace that the token owner cannot open. A query for that `workspace_id` returns no rows.
 
 ## Examples
 
@@ -86,16 +87,18 @@ where
 ```
 
 ### Count the projects in each folder
-Find the folders with the most projects.
+Find the folders with the most projects. Each workspace has a Home folder, so the ID tells them apart.
 
 ```sql+postgres
 select
+  f.id,
   f.name as folder,
   count(p.id) as projects
 from
   taskade_folder as f
   left join taskade_project as p on p.folder_id = f.id
 group by
+  f.id,
   f.name
 order by
   projects desc;
@@ -103,12 +106,14 @@ order by
 
 ```sql+sqlite
 select
+  f.id,
   f.name as folder,
   count(p.id) as projects
 from
   taskade_folder as f
   left join taskade_project as p on p.folder_id = f.id
 group by
+  f.id,
   f.name
 order by
   projects desc;
